@@ -1,0 +1,17 @@
+# Non-secret, environment-wide configuration shared across services.
+# Values mirror docs/CONTRACT.md. Edit here (or patch via a kustomize overlay)
+# per environment.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sgb-config
+  namespace: super-gopher-bros
+data:
+  KAFKA_BROKERS: "sgb-kafka-bootstrap:9092"      # Strimzi bootstrap service
+  JWT_ISSUER: "super-gopher-bros"
+  # api-gateway downstream targets (ClusterIP service DNS names)
+  AUTH_SERVICE_URL: "http://auth-service:8081"
+  GAME_SESSION_SERVICE_URL: "http://game-session-service:8082"
+  PROFILE_SERVICE_URL: "http://profile-service:8000"
+  LEADERBOARD_SERVICE_URL: "http://leaderboard-service:8001"
+  NOTIFICATION_SERVICE_URL: "http://notification-service:8084"

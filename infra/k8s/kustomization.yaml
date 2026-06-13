@@ -1,0 +1,42 @@
+# Kustomization tying together all Super Gopher Bros EKS manifests.
+#
+#   kubectl apply -k infra/k8s
+#
+# NOTE: the Strimzi CRDs and operator, the AWS Load Balancer Controller, the EBS
+# CSI driver (gp3 StorageClass) and the Metrics Server must be installed FIRST
+# (see docs/DEPLOYMENT-EKS.md). Set the image registry via `images:` below or a
+# kustomize edit, replacing the <ECR_REGISTRY> placeholder in each manifest.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: super-gopher-bros
+
+resources:
+  - 00-namespace.yaml
+  - 01-config.yaml
+  - 02-secrets.yaml
+  - 10-api-gateway.yaml
+  - 11-auth-service.yaml
+  - 12-game-session-service.yaml
+  - 13-scoring-service.yaml
+  - 14-notification-service.yaml
+  - 15-profile-service.yaml
+  - 16-leaderboard-service.yaml
+  - 17-frontend.yaml
+  - 20-postgres.yaml
+  - 21-kafka-strimzi.yaml
+  - 30-ingress.yaml
+  - 31-hpa.yaml
+
+commonLabels:
+  app.kubernetes.io/part-of: super-gopher-bros
+
+# Example: rewrite the placeholder registry + tag for all service images at once.
+# Replace <ECR_REGISTRY> with e.g. 1234567890.dkr.ecr.us-east-1.amazonaws.com
+# and uncomment / adjust the newTag per release.
+#
+# images:
+#   - name: <ECR_REGISTRY>/super-gopher-bros/api-gateway
+#     newName: 1234567890.dkr.ecr.us-east-1.amazonaws.com/super-gopher-bros/api-gateway
+#     newTag: v1.0.0
+#   ... (repeat per service)

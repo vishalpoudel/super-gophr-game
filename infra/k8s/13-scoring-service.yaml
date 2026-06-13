@@ -1,0 +1,58 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scoring-service
+  namespace: super-gopher-bros
+  labels: { app: scoring-service }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: scoring-service }
+  template:
+    metadata:
+      labels: { app: scoring-service }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: scoring-service
+          image: <ECR_REGISTRY>/super-gopher-bros/scoring-service:latest
+          ports:
+            - containerPort: 8083
+          env:
+            - name: PORT
+              value: "8083"
+            - name: KAFKA_BROKERS
+              valueFrom: { configMapKeyRef: { name: sgb-config, key: KAFKA_BROKERS } }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests: { cpu: "50m", memory: "64Mi" }
+            limits: { cpu: "500m", memory: "256Mi" }
+          livenessProbe:
+            httpGet: { path: /health, port: 8083 }
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet: { path: /health, port: 8083 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: scoring-service
+  namespace: super-gopher-bros
+  labels: { app: scoring-service }
+spec:
+  type: ClusterIP
+  selector: { app: scoring-service }
+  ports:
+    - name: http
+      port: 8083
+      targetPort: 8083

@@ -1,0 +1,28 @@
+# Copy to terraform.tfvars and adjust. terraform.tfvars is gitignored.
+
+region          = "us-east-1"
+project_name    = "super-gopher-bros"
+cluster_version = "1.31"
+
+# Networking
+vpc_cidr = "10.0.0.0/16"
+azs      = ["us-east-1a", "us-east-1b", "us-east-1c"]
+
+# Managed node group
+node_instance_types = ["t3.large"]
+node_desired_size   = 3
+node_min_size       = 2
+node_max_size       = 5
+
+# Optional managed data services — default off to keep cost down.
+# Flip to true for a production-grade deployment.
+enable_rds = false
+# rds_instance_class    = "db.t3.medium"
+# rds_allocated_storage = 20
+# rds_username          = "postgres"
+# rds_password          = ""   # leave empty to auto-generate; prefer Secrets Manager
+
+enable_msk = false
+# msk_kafka_version = "3.7.x"
+# msk_instance_type = "kafka.m5.large"
+# msk_broker_count  = 2

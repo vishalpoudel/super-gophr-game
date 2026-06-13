@@ -1,0 +1,269 @@
+# Super Gopher Bros — local development stack
+# -------------------------------------------------------------------
+# Brings up the whole polyglot system on one machine. All paths are
+# relative to the REPO ROOT, so run from there:
+#
+#     docker compose -f infra/docker-compose.yml up --build
+#
+# (the root Makefile `make up` target does exactly this).
+#
+# Kafka choice: apache/kafka (the official Apache image) in single-node
+# KRaft mode — no ZooKeeper. It is the smallest, most current option that
+# advertises a stable internal listener (kafka:9092) and supports auto
+# topic creation, which the dev contract relies on. See docs/INFRASTRUCTURE.md.
+# -------------------------------------------------------------------
+
+name: super-gopher-bros
+
+networks:
+  sgb:
+    driver: bridge
+
+volumes:
+  pgdata:
+  kafkadata:
+
+services:
+  # ---------------------------------------------------------------
+  # Infrastructure
+  # ---------------------------------------------------------------
+  postgres:
+    image: postgres:17
+    container_name: sgb-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # init.sql creates authdb / profiledb / leaderboarddb / notificationdb
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [sgb]
+
+  kafka:
+    image: apache/kafka:latest
+    container_name: sgb-kafka
+    ports:
+      - "9092:9092"   # internal/advertised listener (kafka:9092)
+    environment:
+      # --- KRaft single-node (combined broker + controller) ---
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # --- listeners ---
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      # --- single-node replication / topic settings ---
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      CLUSTER_ID: super-gopher-bros-cluster
+    volumes:
+      - kafkadata:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    networks: [sgb]
+
+  # ---------------------------------------------------------------
+  # Application services
+  # ---------------------------------------------------------------
+  api-gateway:
+    build:
+      context: ../services/api-gateway
+      dockerfile: Dockerfile
+    container_name: sgb-api-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      JWT_SECRET: dev-secret-change-me
+      JWT_ISSUER: super-gopher-bros
+      AUTH_SERVICE_URL: http://auth-service:8081
+      GAME_SESSION_SERVICE_URL: http://game-session-service:8082
+      PROFILE_SERVICE_URL: http://profile-service:8000
+      LEADERBOARD_SERVICE_URL: http://leaderboard-service:8001
+      NOTIFICATION_SERVICE_URL: http://notification-service:8084
+    depends_on:
+      auth-service:
+        condition: service_started
+      game-session-service:
+        condition: service_started
+      profile-service:
+        condition: service_started
+      leaderboard-service:
+        condition: service_started
+      notification-service:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [sgb]
+
+  auth-service:
+    build:
+      context: ../services/auth-service
+      dockerfile: Dockerfile
+    container_name: sgb-auth-service
+    ports:
+      - "8081:8081"
+    environment:
+      PORT: "8081"
+      JWT_SECRET: dev-secret-change-me
+      JWT_ISSUER: super-gopher-bros
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/authdb?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [sgb]
+
+  game-session-service:
+    build:
+      context: ../services/game-session-service
+      dockerfile: Dockerfile
+    container_name: sgb-game-session-service
+    ports:
+      - "8082:8082"
+    environment:
+      PORT: "8082"
+      KAFKA_BROKERS: kafka:9092
+    depends_on:
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [sgb]
+
+  scoring-service:
+    build:
+      context: ../services/scoring-service
+      dockerfile: Dockerfile
+    container_name: sgb-scoring-service
+    ports:
+      - "8083:8083"
+    environment:
+      PORT: "8083"
+      KAFKA_BROKERS: kafka:9092
+    depends_on:
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8083/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [sgb]
+
+  notification-service:
+    build:
+      context: ../services/notification-service
+      dockerfile: Dockerfile
+    container_name: sgb-notification-service
+    ports:
+      - "8084:8084"
+    environment:
+      PORT: "8084"
+      KAFKA_BROKERS: kafka:9092
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/notificationdb?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8084/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [sgb]
+
+  profile-service:
+    build:
+      context: ../services/profile-service
+      dockerfile: Dockerfile
+    container_name: sgb-profile-service
+    ports:
+      - "8000:8000"
+    environment:
+      PORT: "8000"
+      KAFKA_BROKERS: kafka:9092
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/profiledb?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').status==200 else 1)\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [sgb]
+
+  leaderboard-service:
+    build:
+      context: ../services/leaderboard-service
+      dockerfile: Dockerfile
+    container_name: sgb-leaderboard-service
+    ports:
+      - "8001:8001"
+    environment:
+      PORT: "8001"
+      KAFKA_BROKERS: kafka:9092
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/leaderboarddb?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8001/health').status==200 else 1)\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [sgb]
+
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    container_name: sgb-frontend
+    ports:
+      - "3000:80"   # host 3000 -> nginx 80
+    environment:
+      # nginx proxies /api -> api-gateway; see frontend nginx config.
+      API_GATEWAY_URL: http://api-gateway:8080
+    depends_on:
+      api-gateway:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:80/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [sgb]
