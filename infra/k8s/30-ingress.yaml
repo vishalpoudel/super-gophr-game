@@ -1,0 +1,46 @@
+# Ingress via the AWS Load Balancer Controller (provisions an ALB).
+# -------------------------------------------------------------------
+# Prerequisite: install the AWS Load Balancer Controller into the cluster and
+# ensure the EKS subnets are tagged for ELB discovery. See docs/DEPLOYMENT-EKS.md.
+#
+# Routing:
+#   /api/*  -> api-gateway:8080   (the frontend calls the gateway under /api)
+#   /*      -> frontend:80        (the React SPA)
+#
+# Order matters: the more specific /api rule is listed first.
+# -------------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sgb-ingress
+  namespace: super-gopher-bros
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
+    # For TLS, attach an ACM cert and redirect HTTP->HTTPS:
+    # alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:us-east-1:<acct>:certificate/<id>
+    # alb.ingress.kubernetes.io/ssl-redirect: '443'
+    alb.ingress.kubernetes.io/healthcheck-path: /health
+    alb.ingress.kubernetes.io/group.name: super-gopher-bros
+spec:
+  ingressClassName: alb
+  rules:
+    # Replace with your real hostname, or omit `host` to match any.
+    - host: supergopherbros.example.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway
+                port:
+                  number: 8080
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  number: 80

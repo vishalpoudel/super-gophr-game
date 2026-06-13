@@ -1,0 +1,10 @@
+.git
+.gitignore
+*.md
+Dockerfile
+.dockerignore
+*_test.go
+/out
+bin/
+.vscode/
+.idea/

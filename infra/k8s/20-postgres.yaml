@@ -1,0 +1,95 @@
+# In-cluster Postgres for EKS.
+# NOTE: For real production, prefer Amazon RDS for PostgreSQL (managed backups,
+# Multi-AZ, patching). Toggle the RDS instance on in Terraform and point the
+# per-service DATABASE_URLs (in 02-secrets.yaml) at the RDS endpoint, then delete
+# this StatefulSet. This in-cluster option is provided for self-contained demos.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: super-gopher-bros
+  labels: { app: postgres }
+spec:
+  clusterIP: None        # headless service for the StatefulSet
+  selector: { app: postgres }
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+# init.sql baked into a ConfigMap so the databases are created on first boot.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: super-gopher-bros
+data:
+  init.sql: |
+    CREATE DATABASE authdb;
+    CREATE DATABASE profiledb;
+    CREATE DATABASE leaderboarddb;
+    CREATE DATABASE notificationdb;
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: super-gopher-bros
+  labels: { app: postgres }
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: { app: postgres }
+  template:
+    metadata:
+      labels: { app: postgres }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999            # postgres user in the official image
+        fsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: postgres
+          image: postgres:17
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              value: "postgres"
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: sgb-secrets, key: POSTGRES_PASSWORD } }
+            - name: POSTGRES_DB
+              value: "postgres"
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+          resources:
+            requests: { cpu: "100m", memory: "256Mi" }
+            limits: { cpu: "1", memory: "1Gi" }
+          livenessProbe:
+            exec: { command: ["pg_isready", "-U", "postgres"] }
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "postgres"] }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+      volumes:
+        - name: init
+          configMap: { name: postgres-init }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        # EKS: the gp3 EBS StorageClass (provided by the EBS CSI driver addon).
+        storageClassName: gp3
+        resources:
+          requests:
+            storage: 10Gi
